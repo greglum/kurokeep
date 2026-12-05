@@ -16,7 +16,7 @@ use axum::{
 };
 use kernel::{Config, Kernel, context::resolve_origin};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection, PgPool, postgres::PgPoolOptions, types::Uuid};
+use sqlx::{PgPool, postgres::PgPoolOptions, types::Uuid};
 use tower::ServiceExt;
 
 const DEFAULT_DB: &str = "postgres://postgres:dev@127.0.0.1:55432/mw_server";
@@ -33,24 +33,15 @@ const PUBLISHER: &[(&str, &str)] = &[
     ("post", "/api/v1/admin/apps/{app}/releases/{release}/retire"),
 ];
 
-/// The database named by `url`, created through the server's `postgres` database if missing.
-async fn database(url: &str) -> PgPool {
-    let (server, name) = url.rsplit_once('/').expect("database URL has a path");
-    let name = name.split('?').next().unwrap_or_default();
-    assert!(
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-        "test database name must be a plain identifier"
-    );
-    let mut admin = PgConnection::connect(&format!("{server}/postgres"))
-        .await
-        .expect("connect to the postgres database");
-    // Losing a create race with another suite is fine; connecting below surfaces real failures.
-    let _ = sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
-        .execute(&mut admin)
-        .await;
+/// A fresh, migrated database for this test alone. The checksum test rewrites
+/// `_sqlx_migrations`, so a shared database would fail sibling tests' migrations.
+async fn database() -> PgPool {
+    let server_url = std::env::var("MW_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_DB.into());
+    let name = format!("mw_admin_{}", Uuid::new_v4().simple());
+    let url = kernel::test_db::create_isolated_database(&server_url, &name).await;
     let pool = PgPoolOptions::new()
         .max_connections(8)
-        .connect(url)
+        .connect(&url)
         .await
         .expect("connect to the test database");
     kernel::MIGRATOR.run(&pool).await.expect("migrations");
@@ -64,7 +55,6 @@ struct Env {
 }
 
 async fn env(suffix: &str) -> Env {
-    let url = std::env::var("MW_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_DB.into());
     let dir = std::env::temp_dir().join(format!("mw-server-wiring-{suffix}"));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let host = format!("console-{suffix}.localhost");
@@ -92,7 +82,7 @@ async fn env(suffix: &str) -> Env {
     let config = Config::load(&path).expect("config");
     let kernel = Kernel {
         config: Arc::new(config),
-        db: database(&url).await,
+        db: database().await,
     };
     let access = access::init(kernel.clone()).await.expect("access init");
     let (resources, _res_handle) = resources::init(kernel.clone()).await.expect("resources init");
@@ -291,8 +281,7 @@ async fn admin_routes_refuse_non_operators_except_publisher_release_routes() {
 
 #[tokio::test]
 async fn legacy_migration_2014_checksum_upgrades_cleanly_while_tampering_fails() {
-    let url = std::env::var("MW_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_DB.into());
-    let db = database(&url).await;
+    let db = database().await;
 
     // Decode exact historical SHA-384 checksum of migration 2014 before its comment edit.
     let hex_str =

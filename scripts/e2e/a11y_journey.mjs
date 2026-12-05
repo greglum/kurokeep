@@ -3,9 +3,9 @@ import path from "node:path";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function axeRun(page, axeSource) {
+async function recordAxe(page, axeSource, row, phase) {
   await page.evaluate(axeSource);
-  return page.evaluate(async () => {
+  const { violations, incomplete } = await page.evaluate(async () => {
     const r = await window.axe.run(document, {
       runOnly: {
         type: "tag",
@@ -19,13 +19,21 @@ async function axeRun(page, axeSource) {
         ],
       },
     });
-    return r.violations.map((v) => ({
-      id: v.id,
-      impact: v.impact,
-      nodes: v.nodes.length,
-      sample: v.nodes[0]?.target.join(" "),
-    }));
+    return {
+      violations: r.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        nodes: v.nodes.length,
+        sample: v.nodes[0]?.target.join(" "),
+      })),
+      incomplete: r.incomplete.map((rule) => ({
+        id: rule.id,
+        nodes: rule.nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
+      })),
+    };
   });
+  row.violations.push(...violations);
+  row.axeScans.push({ phase, incomplete });
 }
 
 async function runSteps(page, steps = []) {
@@ -382,7 +390,7 @@ export async function a11yJourney(browser, task, axeSource, shots) {
         if (m.type() === "error" && /Content Security Policy/.test(m.text()))
           pageErrors.push(`CSP: ${m.text().slice(0, 200)}`);
       });
-      const r = { target: target.name, width, scheme, mode, pageErrors };
+      const r = { target: target.name, width, scheme, mode, pageErrors, violations: [], axeScans: [] };
       let stage = "page setup";
       try {
         if (target.cookies?.length) await context.addCookies(target.cookies);
@@ -422,7 +430,7 @@ export async function a11yJourney(browser, task, axeSource, shots) {
         r.overflowPx = await page.evaluate(
           () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
         );
-        r.violations = await axeRun(page, axeSource);
+        await recordAxe(page, axeSource, r, stage);
         if (target.keyboard && (width === task.widths.at(-1) || mode !== "normal"))
           r.keyboard = await keyboard(page, target.keyboard);
         if (focusJourney) r.interaction = await focusJourney();
@@ -439,7 +447,7 @@ export async function a11yJourney(browser, task, axeSource, shots) {
             requestId,
           );
           stage = "post-Stop axe";
-          r.violations.push(...await axeRun(page, axeSource));
+          await recordAxe(page, axeSource, r, stage);
         }
         if (target.interaction === "tabs")
           r.interaction = await tabFocus(page, mode);
@@ -452,7 +460,7 @@ export async function a11yJourney(browser, task, axeSource, shots) {
           r.interaction = await duplicateGroup(page, target.groupId);
         }
         if (["erase", "group-error"].includes(target.interaction))
-          r.violations.push(...await axeRun(page, axeSource));
+          await recordAxe(page, axeSource, r, stage);
         await page.screenshot({
           path: path.join(shots, `ac12-${target.name}-${width}-${scheme}-${mode}.png`),
           fullPage: true,

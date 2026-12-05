@@ -188,7 +188,8 @@ def ac12(st: State) -> dict[str, Any]:
         v = r.get("violations") or []
         rows.append({
             k: r[k] for k in (
-                "target", "width", "scheme", "mode", "state", "overflowPx", "error", "pageErrors", "keyboard", "interaction"
+                "target", "width", "scheme", "mode", "state", "overflowPx", "error", "pageErrors", "keyboard", "interaction",
+                "axeScans",
             ) if k in r
         } | {"violations": v})
         tag = f"{r['target']}@{r['width']}/{r['scheme']}/{r['mode']}"
