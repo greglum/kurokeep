@@ -11,6 +11,7 @@ mod grant_spec;
 mod login;
 mod oidc;
 pub mod openapi;
+mod principal_disable;
 mod principals;
 mod ratelimit;
 mod session;
@@ -69,6 +70,14 @@ pub async fn init(kernel: Kernel) -> Result<Router<Kernel>, String> {
         .route("/api/v1/me", get(principals::me))
         .route("/api/v1/admin/principals", get(principals::list))
         .route("/api/v1/admin/principals/{id}", patch(principals::update))
+        .route(
+            "/api/v1/admin/principals/{id}/disable",
+            post(principal_disable::disable),
+        )
+        .route(
+            "/api/v1/admin/principals/{id}/enable",
+            post(principal_disable::enable),
+        )
         .route(
             "/api/v1/admin/api-keys",
             get(api_keys::list).post(api_keys::create),

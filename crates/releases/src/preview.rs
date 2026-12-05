@@ -318,7 +318,7 @@ fn serve_policy(meta: FetchMeta<'_>, has_cookie: bool) -> Option<PolicyKind> {
 macro_rules! access_join {
     () => {
         " FROM preview_access pa
-           JOIN principals p ON p.id = pa.principal_id AND p.is_operator
+           JOIN principals p ON p.id = pa.principal_id AND p.is_operator AND p.disabled_at IS NULL
            JOIN releases r ON r.app_id = pa.app_id AND r.release_id = pa.release_id AND r.state = 'validated'
            JOIN apps a ON a.id = pa.app_id AND a.enabled
           WHERE pa.expires_at > now()"

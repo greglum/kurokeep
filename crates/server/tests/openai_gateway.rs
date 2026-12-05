@@ -252,7 +252,22 @@ async fn api_keys_and_openai_gateway_end_to_end() {
         "api_key_expired",
     );
 
-    // 6g. Revocation invalidates the key immediately.
+    // 6g. Disabling the key's owner refuses the key; enabling the owner restores it.
+    for (step, status) in [("disable", StatusCode::FORBIDDEN), ("enable", StatusCode::OK)] {
+        let path = format!("/api/v1/admin/principals/{}/{step}", h.user_id);
+        let (s, v) = h.admin(Method::POST, &path, json!({})).await;
+        assert_eq!(s, StatusCode::OK, "{step}: {v}");
+        let r = h
+            .v1(Method::GET, &h.app_a_host, "/v1/models", Some(&token), None)
+            .await;
+        if status == StatusCode::OK {
+            assert_eq!(r.0, status, "after enable: {}", String::from_utf8_lossy(&r.2));
+        } else {
+            assert_err(r, status, "principal_disabled");
+        }
+    }
+
+    // 6h. Revocation invalidates the key immediately.
     let (rvs, rvv) = h
         .admin(
             Method::POST,

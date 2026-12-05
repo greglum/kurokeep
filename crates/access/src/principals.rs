@@ -24,23 +24,25 @@ fn is_bootstrap(config: &Config, issuer: &str, subject: &str) -> bool {
 /// Insert or refresh the principal for `(issuer, subject)` on login. A configured bootstrap
 /// operator is created as an operator on first login; later logins leave the flag alone. An
 /// operator's demotion holds only for principals not in `bootstrap_operators`: every start runs
-/// `apply_bootstrap`, which promotes the listed principals again.
+/// `apply_bootstrap`, which promotes the listed principals again. Returns the id and whether an
+/// operator has disabled the principal; the caller refuses sign-in for a disabled one. The upsert
+/// locks the row, so a concurrent disable either sees this login's session or this login sees it.
 pub(crate) async fn upsert_login(
     conn: &mut PgConnection,
     config: &Config,
     issuer: &str,
     subject: &str,
     display_name: Option<&str>,
-) -> ApiResult<Uuid> {
+) -> ApiResult<(Uuid, bool)> {
     let display = display_name.map(|d| d.chars().take(200).collect::<String>());
     let bootstrap = is_bootstrap(config, issuer, subject);
-    let (id, inserted): (Uuid, bool) = sqlx::query_as(
+    let (id, inserted, disabled): (Uuid, bool, bool) = sqlx::query_as(
         "INSERT INTO principals (id, issuer, subject, display_name, is_operator, last_login_at)
          VALUES ($1, $2, $3, $4, $5, now())
          ON CONFLICT (issuer, subject) DO UPDATE
             SET display_name = EXCLUDED.display_name,
                 last_login_at = now()
-         RETURNING id, (xmax = 0)",
+         RETURNING id, (xmax = 0), disabled_at IS NOT NULL",
     )
     .bind(Uuid::now_v7())
     .bind(issuer)
@@ -52,7 +54,7 @@ pub(crate) async fn upsert_login(
     if bootstrap && inserted {
         audit::record(&mut *conn, bootstrap_event(&id.to_string(), "config")).await?;
     }
-    Ok(id)
+    Ok((id, disabled))
 }
 
 /// At startup, mark existing principals listed in `bootstrap_operators` as operators.
@@ -148,7 +150,8 @@ pub(crate) async fn list(
     let limit = page_limit(q.limit);
     let rows: Vec<(Uuid, Value)> = sqlx::query_as(
         "SELECT id, jsonb_build_object('id', id, 'issuer', issuer, 'subject', subject,
-                'display_name', display_name, 'is_operator', is_operator, 'last_login_at', last_login_at)
+                'display_name', display_name, 'is_operator', is_operator, 'last_login_at', last_login_at,
+                'disabled_at', disabled_at)
            FROM principals WHERE ($1::uuid IS NULL OR id > $1) ORDER BY id LIMIT $2",
     )
     .bind(q.cursor)
@@ -178,12 +181,14 @@ pub(crate) async fn update(
     Body(patch): Body<PrincipalPatch>,
 ) -> ApiResult<Json<Value>> {
     let mut tx = st.kernel.db.begin().await?;
-    // Lock every operator row in primary-key order so concurrent updates cannot deadlock or pass
-    // the last-operator check together.
-    let operators: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM principals WHERE is_operator ORDER BY id FOR UPDATE")
-            .fetch_all(&mut *tx)
-            .await?;
+    // Lock every enabled operator row in primary-key order so concurrent updates cannot deadlock
+    // or pass the last-operator check together. A disabled operator cannot act, so it does not
+    // count toward the last operator.
+    let operators: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM principals WHERE is_operator AND disabled_at IS NULL ORDER BY id FOR UPDATE",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     let target = id.to_string();
     let action = "principal.update";
     if !operators.contains(&actor.principal.id) {

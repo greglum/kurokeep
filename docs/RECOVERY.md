@@ -165,14 +165,16 @@ Then:
 A restore brings back the grants, publishers, operator flags and app settings as they were when
 the backup was taken, minus every revocation the live database shows (step 3, repeated in step 6).
 Grants added after the snapshot are not copied: restore is never an access rollback, and never a
-way to undo a grant change. Lowered app budgets and changed header policies are not carried over
+way to undo a grant change. Disabled principals are the exception for now: the revocation step
+does not yet carry `principals.disabled_at`, so a principal disabled after the snapshot is enabled
+in the copy. Disable them again (audit action `principal.disable`) before promoting. Lowered app budgets and changed header policies are not carried over
 either: set them again in the console after promoting.
 
 The comparison needs the live database. When it is lost or cannot be read, `drill`, `restore`,
 `promote` and `recover` refuse; rerun them with `--grants-as-of-snapshot` to keep the backup's grants unchanged, then
 re-apply each revocation made at or after `snapshot_at` by hand from exported audit logs: removed
 user-app access, group-app access, app-resource, user-resource, group-resource, corpus and document grants,
-group memberships, publisher grants, revoked API keys, operator demotions, disabled apps, resources or connections, apps made protected, connections
+group memberships, publisher grants, revoked API keys, operator demotions, disabled principals, disabled apps, resources or connections, apps made protected, connections
 denied private networks, conversation storage turned off, and guardrail locks ([below](#guardrail-locks)). For an app whose storage the
 backup has on and that was turned off afterwards, turn it off even if it was later turned back on:
 that step fences the restored responses. Leave it off unless the audit log

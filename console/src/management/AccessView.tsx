@@ -96,10 +96,17 @@ function People() {
       request<Principal>(`/admin/principals/${encodeURIComponent(id)}`, { method: 'PATCH', body: { is_operator } }),
     reload,
   );
+  const [statusState, setDisabled] = useAction(
+    (id: string, disable: boolean) =>
+      request<Principal>(`/admin/principals/${encodeURIComponent(id)}/${disable ? 'disable' : 'enable'}`, { method: 'POST', body: {} }),
+    reload,
+  );
+  const busy = state.status === 'pending' || statusState.status === 'pending';
   return (
     <Section title="People" panel={false}>
       <p class="small">People appear after their first sign-in. Identity is the issuer and subject; a name is display only.</p>
       <ActionStatus state={state} pending="Saving" />
+      <ActionStatus state={statusState} pending="Saving" />
       <Show load={list} label="Loading people" retry={reload}>
         {(page) =>
           page.items.length === 0 ? (
@@ -121,6 +128,7 @@ function People() {
                       <>
                         {p.display_name || p.subject}
                         {p.is_operator && <span class="badge badge-ok badge-inline">Operator</span>}
+                        {p.disabled_at && <span class="badge badge-off badge-inline">Disabled</span>}
                       </>
                     ),
                   },
@@ -157,10 +165,25 @@ function People() {
                               </>
                             }
                             confirm={p.is_operator ? 'Remove' : 'Make operator'}
-                            busy={state.status === 'pending'}
+                            busy={busy}
                             onConfirm={() => void run(p.id, !p.is_operator)}
                           >
                             {p.is_operator ? 'They lose every operator page.' : 'Operators can change everything here.'}
+                          </InlineConfirm>
+                          <InlineConfirm
+                            label={
+                              <>
+                                {p.disabled_at ? 'Enable' : 'Disable'}
+                                <span class="visually-hidden"> {who}</span>
+                              </>
+                            }
+                            confirm={p.disabled_at ? 'Enable' : 'Disable'}
+                            busy={busy}
+                            onConfirm={() => void setDisabled(p.id, !p.disabled_at)}
+                          >
+                            {p.disabled_at
+                              ? 'They can sign in again and their API keys work again.'
+                              : 'They are signed out everywhere, cannot sign in, and their API keys stop working.'}
                           </InlineConfirm>
                         </span>
                       );

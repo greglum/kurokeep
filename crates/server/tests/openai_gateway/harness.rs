@@ -24,7 +24,7 @@ pub(super) struct Harness {
     pub(super) app_a_host: String,
     pub(super) app_b_host: String,
     pub(super) preview_host: String,
-    user_id: Uuid,
+    pub(super) user_id: Uuid,
     pub(super) op_cookie: String,
     pub(super) model_id: String,
     pub(super) hidden_model_id: String,

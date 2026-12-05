@@ -7,6 +7,8 @@ use utoipa::OpenApi;
     crate::principals::me,
     crate::principals::list,
     crate::principals::update,
+    crate::principal_disable::disable,
+    crate::principal_disable::enable,
     crate::api_keys::list,
     crate::api_keys::create,
     crate::api_keys::revoke,

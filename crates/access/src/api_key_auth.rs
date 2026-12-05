@@ -96,6 +96,7 @@ struct KeyRow {
     subject: String,
     display_name: Option<String>,
     is_operator: bool,
+    principal_disabled: bool,
 }
 
 fn parse_raw_token(token: &str) -> Option<(&str, &str)> {
@@ -202,7 +203,8 @@ pub async fn api_key_layer(State(state): State<ApiKeyAuthState>, mut req: Reques
         "SELECT k.id, k.secret_hash, k.app_id, a.enabled AS app_enabled,
                 k.scopes, k.rpm_limit, k.tpm_limit, k.monthly_budget_micros, k.expires_at, k.revoked_at,
                 (k.last_used_at IS NULL OR k.last_used_at < now() - interval '60 seconds') AS last_used_stale,
-                p.id AS principal_id, p.issuer, p.subject, p.display_name, p.is_operator
+                p.id AS principal_id, p.issuer, p.subject, p.display_name, p.is_operator,
+                p.disabled_at IS NOT NULL AS principal_disabled
            FROM api_keys k
            JOIN principals p ON p.id = k.principal_id
            JOIN apps a ON a.id = k.app_id
@@ -268,6 +270,19 @@ pub async fn api_key_layer(State(state): State<ApiKeyAuthState>, mut req: Reques
             "authentication_error",
             "api_key_expired",
             "This API key has expired.",
+        );
+    }
+
+    if row.principal_disabled {
+        state
+            .record_auth_failure(&row, prefix, ctx.id, "principal_disabled")
+            .await;
+        return gateway_err(
+            surface,
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            "principal_disabled",
+            "The person this API key belongs to is disabled.",
         );
     }
 

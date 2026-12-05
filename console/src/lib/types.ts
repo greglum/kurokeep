@@ -163,6 +163,8 @@ export interface Principal {
   display_name?: string | null;
   is_operator: boolean;
   last_login_at?: string | null;
+  /** Set while an operator has disabled this person: no sign-in, sessions or API keys. */
+  disabled_at?: string | null;
 }
 
 export type GrantType =

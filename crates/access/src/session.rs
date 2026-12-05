@@ -95,8 +95,9 @@ struct Row {
     is_operator: bool,
 }
 
-/// Look up the session for this request. Unknown, expired, revoked or misbound cookies yield
-/// `None`. The principal is read in the same query so operator status is always current.
+/// Look up the session for this request. Unknown, expired, revoked or misbound cookies, and the
+/// sessions of a disabled principal, yield `None`. The principal is read in the same query so
+/// operator status is always current.
 async fn load(kernel: &Kernel, ctx: &RequestCtx, headers: &HeaderMap) -> Result<Option<Session>, ApiError> {
     let Some(token) = read_cookie(headers, kernel.config.cookie_name(SESSION_COOKIE)) else {
         return Ok(None);
@@ -106,7 +107,8 @@ async fn load(kernel: &Kernel, ctx: &RequestCtx, headers: &HeaderMap) -> Result<
                 s.last_seen_at < now() - interval '60 seconds' AS stale,
                 p.id AS principal_id, p.issuer, p.subject, p.display_name, p.is_operator
            FROM sessions s JOIN principals p ON p.id = s.principal_id
-          WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()",
+          WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+            AND p.disabled_at IS NULL",
     )
     .bind(sha256_hex(&token))
     .fetch_optional(&kernel.db)

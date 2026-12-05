@@ -281,7 +281,26 @@ async fn callback_inner(
             return Err(ctx.err(Code::Forbidden));
         }
     }
-    let principal = upsert_login(&mut tx, config, st.oidc.issuer(), &claims.sub, display).await?;
+    let (principal, disabled) = upsert_login(&mut tx, config, st.oidc.issuer(), &claims.sub, display).await?;
+    if disabled {
+        // Roll back the login refresh: a disabled principal gets no session and no group sync.
+        drop(tx);
+        let event = Event {
+            actor: Some(principal),
+            action: "auth.login",
+            target_kind: "origin",
+            target_id: &ctx.origin.host,
+            outcome: Outcome::Refused,
+            request_id: Some(ctx.id),
+            detail: json!({ "reason": "principal_disabled" }),
+        };
+        if let Err(e) = audit::record(&st.kernel.db, event).await {
+            tracing::warn!(error = %e, action = "auth.login", "audit write failed");
+        }
+        return Err(ctx
+            .err(Code::Forbidden)
+            .fix("An operator disabled this account; ask an operator to enable it."));
+    }
     if let Some(groups) = synced_groups {
         sync_oidc_groups(&mut tx, principal, ctx.id, &groups).await?;
     }

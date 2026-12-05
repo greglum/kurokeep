@@ -69,6 +69,11 @@ by polling, so operators should wait for shutdown before starting a replacement.
   created as an operator on first login, and every start promotes each listed principal that
   already exists. A demotion in the console therefore lasts only until the next start unless the
   principal is also removed from that list. Publishers are per app (`app_publishers`).
+- An operator can disable a principal (`principals.disabled_at`). Disabling ends its sessions in
+  the same transaction. While it is disabled, sign-in is refused (audited as a refused
+  `auth.login`), session and preview lookups treat it as signed out, and API key auth refuses
+  its keys. Its paid operations stay reconcilable. A disabled operator does not count toward
+  the last operator, and an operator cannot disable itself.
 
 ## Authorization
 

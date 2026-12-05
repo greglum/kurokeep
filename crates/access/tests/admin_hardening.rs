@@ -4,6 +4,8 @@
 //!    lock-ordered group deletion with `group_app_access`.
 //! 3. `admin_apps` rejects NUL/oversized cursors and invalid app IDs with bounded `"invalid"`
 //!    audit refusals, and concurrent `ensure_app` calls succeed without conflict.
+//! 4. Disabling a principal ends its sessions and refuses sign-in, both audited; enabling it lets
+//!    it sign in again. API key refusal is checked in server/tests/openai_gateway.rs.
 
 mod support;
 
@@ -371,4 +373,89 @@ async fn apps_rejects_bad_cursors_and_ids_and_ensure_app_handles_concurrency() {
         .await
         .expect_err("invalid ensure id");
     assert_eq!(bad_ensure.code, kernel::Code::ValidationFailed);
+}
+
+#[tokio::test]
+async fn disabling_a_principal_ends_sessions_and_refuses_sign_in_until_enabled() {
+    let e = env().await;
+    let op = e.login(&e.mgmt, "operator-1").await;
+    let user = e.login(&e.mgmt, "user-1").await;
+    let (op_id, user_id) = (
+        principal_id(&e, &op.cookie).await,
+        principal_id(&e, &user.cookie).await,
+    );
+    let path = |id: Uuid, step: &str| format!("/api/v1/admin/principals/{id}/{step}");
+
+    let own = e
+        .mutate(Method::POST, &e.mgmt, &path(op_id, "disable"), &op, json!({}))
+        .await;
+    assert_eq!(
+        (own.status, own.code()),
+        (409, "conflict"),
+        "an operator cannot disable itself"
+    );
+
+    let r = e
+        .mutate(Method::POST, &e.mgmt, &path(user_id, "disable"), &op, json!({}))
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    assert!(
+        r.body["disabled_at"].is_string() && r.body["sessions_ended"] == 1,
+        "{:?}",
+        r.body
+    );
+    assert_eq!(
+        e.get(&e.mgmt, "/api/v1/me", &user.cookie).await.status,
+        401,
+        "session ended"
+    );
+
+    let (url, binding) = e.start(&e.mgmt).await;
+    let callback = e.authorize(&url, "user-1").await;
+    let refused = e.finish(&e.mgmt, &callback, Some(&binding)).await;
+    assert_eq!((refused.status, refused.code()), (403, "forbidden"));
+    assert!(
+        refused.cookie("mw_session").is_none(),
+        "no session for a disabled principal"
+    );
+
+    let audited: Vec<(Option<Uuid>, String, String, Value)> = sqlx::query_as(
+        "SELECT actor_principal, action, outcome, detail FROM audit_events
+          WHERE (action = 'principal.disable' AND target_id = $1) OR (action = 'auth.login' AND actor_principal = $2
+            AND outcome = 'refused') ORDER BY id",
+    )
+    .bind(user_id.to_string())
+    .bind(user_id)
+    .fetch_all(&e.kernel.db)
+    .await
+    .expect("audit rows");
+    assert_eq!(
+        audited,
+        vec![
+            (
+                Some(op_id),
+                "principal.disable".into(),
+                "success".into(),
+                json!({ "sessions_ended": 1 })
+            ),
+            (
+                Some(user_id),
+                "auth.login".into(),
+                "refused".into(),
+                json!({ "reason": "principal_disabled" })
+            ),
+        ]
+    );
+
+    let r = e
+        .mutate(Method::POST, &e.mgmt, &path(user_id, "enable"), &op, json!({}))
+        .await;
+    assert_eq!(
+        (r.status, &r.body["disabled_at"]),
+        (200, &Value::Null),
+        "{:?}",
+        r.body
+    );
+    let back = e.login(&e.mgmt, "user-1").await;
+    assert_eq!(e.get(&e.mgmt, "/api/v1/me", &back.cookie).await.status, 200);
 }
